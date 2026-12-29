@@ -1,0 +1,4 @@
+# Havit MS1039W (and compatible Telink 248A:5B2F / 248A:5B2E wireless mice)
+# Grants unprivileged hidraw access for both 2.4GHz dongle and wired USB-C charging modes.
+KERNEL=="hidraw*", ATTRS{idVendor}=="248a", ATTRS{idProduct}=="5b2f", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="248a", ATTRS{idProduct}=="5b2e", MODE="0660", TAG+="uaccess"
