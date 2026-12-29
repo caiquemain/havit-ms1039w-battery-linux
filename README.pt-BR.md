@@ -7,8 +7,8 @@ Indicador leve e sem dependências externas para a bandeja do sistema (System Tr
 ## Recursos
 
 - **Ícone nativo na bandeja do sistema** via `org.kde.StatusNotifierItem` (`Gio` D-Bus) — funciona direto no Ubuntu GNOME (`ubuntu-appindicators`), KDE Plasma, XFCE e Waybar/Hyprland sem instalar pacotes `pip` ou `apt` extras.
-- **7 estados visuais de ícone** + porcentagem ao lado:
-  - Cheia (`85–100%`), Boa (`55–84%`), Média (`30–54%`), Baixa (`11–29%`), Crítica (`0–10%`), Carregando (`⚡`) e Desconectado.
+- **Visual limpo focado na porcentagem**: ícone minimalista do mouse colorido conforme o nível (7 estados, incluindo carregando `⚡`) + porcentagem em texto ao lado, sem ícone redundante de bateria.
+- **Tempo estimado de carregamento (ETA)**: estima o tempo restante usando a curva da bateria de 500 mAh e calibra automaticamente pela taxa real medida durante a recarga.
 - **Inteligente com modo de repouso**: mantém a última porcentagem lida enquanto o mouse dorme em vez de piscar `0%`.
 - **Notificações nativas** (`notify-send`):
   - Aviso em **20%** e alerta crítico em **10%** (sem ficar repetindo notificações até você recarregar).

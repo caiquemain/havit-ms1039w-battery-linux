@@ -7,8 +7,8 @@ Lightweight, zero-dependency Linux system tray battery indicator and CLI for the
 ## Features
 
 - **Native system tray icon** via `org.kde.StatusNotifierItem` (`Gio` D-Bus) — works out of the box on Ubuntu GNOME (`ubuntu-appindicators`), KDE Plasma, XFCE, and Waybar/Hyprland trays without extra `pip` or `apt` packages.
-- **7 visual icon states** + live percentage label:
-  - Full (`85–100%`), Good (`55–84%`), Medium (`30–54%`), Low (`11–29%`), Critical (`0–10%`), Charging (`⚡`), and Disconnected/Offline.
+- **Clean percentage-first tray display**: color-coded mouse icon (7 states, including charging `⚡`) with live percentage text next to it — no cluttered battery bar.
+- **Estimated charging time (ETA)**: starts from a 500 mAh hardware baseline and automatically refines using the real measured charge rate as the battery rises.
 - **Sleep-aware**: preserves the last known battery reading while the mouse is asleep instead of flashing `0%`.
 - **Desktop notifications** (`notify-send`):
   - Warning at **20%** and critical alert at **10%** (with hysteresis so alerts don't spam).

@@ -22,7 +22,7 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
 
-from havit_battery import BatteryStatus, HavitMouseReader
+from havit_battery import BatteryStatus, ChargingEstimator, HavitMouseReader, format_eta
 
 APP_ID = "havit-ms1039w-battery"
 BUS_NAME = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -44,6 +44,8 @@ STRINGS = {
         "no_receiver": "Receiver not detected",
         "last_reading": "Last reading: {pct}% at {ts}",
         "charging": "Charging",
+        "charging_eta": "Charging • {eta} left",
+        "fully_charged": "Fully charged",
         "in_use": "In use",
         "status_active": "Havit MS1039W: {pct}% ({state})",
         "detail_active": "Connection: {mode}  •  Updated at {ts}",
@@ -55,7 +57,7 @@ STRINGS = {
         "test_notif": "Test low-battery notification",
         "quit": "Quit",
         "notif_charging_title": "Mouse charging",
-        "notif_charging_body": "Havit MS1039W plugged in for charging ({pct}%).",
+        "notif_charging_body": "Havit MS1039W plugged in ({pct}%). Estimated time: {eta}.",
         "notif_critical_title": "Mouse battery critical ({pct}%)",
         "notif_critical_body": "Havit MS1039W is almost out of battery. Plug in the USB-C cable now!",
         "notif_low_title": "Mouse battery low ({pct}%)",
@@ -69,6 +71,8 @@ STRINGS = {
         "no_receiver": "Receptor não detectado",
         "last_reading": "Última leitura: {pct}% às {ts}",
         "charging": "Carregando",
+        "charging_eta": "Carregando • {eta} restantes",
+        "fully_charged": "Carga completa",
         "in_use": "Em uso",
         "status_active": "Havit MS1039W: {pct}% ({state})",
         "detail_active": "Conexão: {mode}  •  Atualizado às {ts}",
@@ -80,7 +84,7 @@ STRINGS = {
         "test_notif": "Testar notificação de bateria baixa",
         "quit": "Sair",
         "notif_charging_title": "Mouse carregando",
-        "notif_charging_body": "Havit MS1039W conectado para carregar ({pct}%).",
+        "notif_charging_body": "Havit MS1039W conectado ({pct}%). Tempo estimado: {eta}.",
         "notif_critical_title": "Bateria do mouse crítica ({pct}%)",
         "notif_critical_body": "O Havit MS1039W está quase descarregando. Conecte o cabo USB-C agora!",
         "notif_low_title": "Bateria do mouse baixa ({pct}%)",
@@ -99,7 +103,8 @@ def detect_lang() -> str:
     return "pt" if loc.lower().startswith("pt") else "en"
 
 
-T = STRINGS[detect_lang()]
+LANG = detect_lang()
+T = STRINGS[LANG]
 
 SNI_XML = """
 <node>
@@ -249,6 +254,7 @@ class MouseBatteryTray:
     def __init__(self, loop: GLib.MainLoop) -> None:
         self.loop = loop
         self.reader = HavitMouseReader()
+        self.eta = ChargingEstimator()
         self.connection: Optional[Gio.DBusConnection] = None
 
         self.icon_name = "mouse-battery-offline"
@@ -351,6 +357,7 @@ class MouseBatteryTray:
         now_str = time.strftime("%H:%M")
 
         if not st.connected:
+            self.eta.reset()
             self.icon_name = choose_icon(None, False, False)
             self.label = ""
             self.status_line = T["disconnected"]
@@ -362,28 +369,34 @@ class MouseBatteryTray:
         elif st.awake and st.percentage is not None:
             pct = st.percentage
             charging = st.charging
+            eta_min = self.eta.update(pct, charging)
+            eta_txt = format_eta(eta_min, LANG)
             self.last_known_pct = pct
             self.last_known_time = now_str
             self.icon_name = choose_icon(pct, charging, True)
             self.label = f"⚡ {pct}%" if charging else f"{pct}%"
-            state_txt = T["charging"] if charging else T["in_use"]
+            if charging:
+                state_txt = T["fully_charged"] if eta_min == 0 else T["charging_eta"].format(eta=eta_txt)
+            else:
+                state_txt = T["in_use"]
             self.status_line = T["status_active"].format(pct=pct, state=state_txt)
             self.detail_line = T["detail_active"].format(mode=st.mode, ts=now_str)
-            self._handle_notifications(pct, charging)
+            self._handle_notifications(pct, charging, eta_txt)
         else:
             pct = self.last_known_pct
             charging = st.charging
+            eta_min = self.eta.update(pct, charging)
+            eta_txt = format_eta(eta_min, LANG)
             if charging:
                 self.icon_name = "mouse-battery-charging"
                 self.label = f"⚡ {pct}%" if pct is not None else "⚡"
-                self.status_line = (
-                    T["status_active"].format(pct=pct, state=T["charging"])
-                    if pct is not None
-                    else f"Havit MS1039W: {T['charging']}"
-                )
-                self.detail_line = T["detail_active"].format(mode=st.mode, ts=now_str)
                 if pct is not None:
-                    self._handle_notifications(pct, True)
+                    state_txt = T["fully_charged"] if eta_min == 0 else T["charging_eta"].format(eta=eta_txt)
+                    self.status_line = T["status_active"].format(pct=pct, state=state_txt)
+                    self._handle_notifications(pct, True, eta_txt)
+                else:
+                    self.status_line = f"Havit MS1039W: {T['charging']}"
+                self.detail_line = T["detail_active"].format(mode=st.mode, ts=now_str)
             elif pct is not None:
                 self.icon_name = choose_icon(pct, False, True)
                 self.label = f"{pct}%"
@@ -400,14 +413,14 @@ class MouseBatteryTray:
         self.menu_revision += 1
         self._emit_updates()
 
-    def _handle_notifications(self, pct: int, charging: bool) -> None:
+    def _handle_notifications(self, pct: int, charging: bool, eta_txt: str = "") -> None:
         if charging:
             self.notified_low = False
             self.notified_critical = False
             if not self.was_charging:
                 send_notification(
                     T["notif_charging_title"],
-                    T["notif_charging_body"].format(pct=pct),
+                    T["notif_charging_body"].format(pct=pct, eta=eta_txt or "—"),
                     "mouse-battery-charging",
                     urgency="low",
                 )

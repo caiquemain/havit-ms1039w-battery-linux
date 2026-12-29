@@ -20,6 +20,59 @@ ALL_PIDS = WIRELESS_PIDS | WIRED_PIDS
 
 REPORT_ID = 0x0C
 REPORT_SIZE = 33  # 1 byte Report ID + 32 bytes payload
+# Havit MS1039W 500 mAh battery: ~90 min full charge (~0.9 min per 1%)
+DEFAULT_CHARGE_MIN_PER_PCT = 0.9
+
+
+def format_eta(minutes: Optional[int], lang: str = "en") -> str:
+    if minutes is None:
+        return ""
+    if minutes <= 0:
+        return "Carga completa" if lang == "pt" else "Fully charged"
+    if minutes < 60:
+        return f"~{minutes} min"
+    hours, rem = divmod(minutes, 60)
+    if rem == 0:
+        return f"~{hours}h"
+    return f"~{hours}h {rem:02d}min"
+
+
+class ChargingEstimator:
+    """Estimates remaining charge time using measured charge rate with a hardware baseline."""
+
+    def __init__(self, default_min_per_pct: float = DEFAULT_CHARGE_MIN_PER_PCT) -> None:
+        self.default_min_per_pct = default_min_per_pct
+        self._start_time: Optional[float] = None
+        self._start_pct: Optional[int] = None
+
+    def reset(self) -> None:
+        self._start_time = None
+        self._start_pct = None
+
+    def update(self, pct: Optional[int], charging: bool) -> Optional[int]:
+        if not charging or pct is None:
+            self.reset()
+            return None
+        if pct >= 100:
+            return 0
+
+        now = time.monotonic()
+        if self._start_time is None or self._start_pct is None or pct < self._start_pct:
+            self._start_time = now
+            self._start_pct = pct
+
+        elapsed_min = (now - self._start_time) / 60.0
+        delta_pct = pct - self._start_pct
+        rate = self.default_min_per_pct
+
+        if delta_pct >= 2 and elapsed_min >= 2.0:
+            measured = elapsed_min / delta_pct
+            measured = max(self.default_min_per_pct * 0.3, min(self.default_min_per_pct * 3.5, measured))
+            weight = min(1.0, delta_pct / 5.0)
+            rate = (1.0 - weight) * self.default_min_per_pct + weight * measured
+
+        remaining = max(1, round((100 - pct) * rate))
+        return remaining
 
 
 def _hidiocsfeature(size: int) -> int:
@@ -272,12 +325,17 @@ def main() -> int:
     st = reader.read()
 
     if args.json:
+        eta_min: Optional[int] = None
+        if st.charging and st.percentage is not None:
+            eta_min = 0 if st.percentage >= 100 else max(1, round((100 - st.percentage) * DEFAULT_CHARGE_MIN_PER_PCT))
+        eta_txt = format_eta(eta_min, "en")
+
         if not st.connected:
             text = "N/A"
             tooltip = f"{st.model}: Disconnected"
         elif st.awake and st.percentage is not None:
             text = f"⚡ {st.percentage}%" if st.charging else f"{st.percentage}%"
-            state = "Charging" if st.charging else "Discharging"
+            state = f"Charging, {eta_txt} left" if (st.charging and eta_txt) else ("Charging" if st.charging else "Discharging")
             tooltip = f"{st.model}: {st.percentage}% ({state}, {st.mode})"
         else:
             text = "⚡" if st.charging else "zzZ"
@@ -287,6 +345,8 @@ def main() -> int:
             "text": text,
             "percentage": st.percentage,
             "charging": st.charging,
+            "eta_minutes": eta_min,
+            "eta_text": eta_txt,
             "connected": st.connected,
             "awake": st.awake,
             "mode": st.mode,
@@ -320,7 +380,11 @@ def main() -> int:
         print(f"Sleeping{chg} [{st.mode}]")
         return 0
 
-    chg = " (Charging)" if st.charging else ""
+    chg = ""
+    if st.charging:
+        eta_min = 0 if st.percentage >= 100 else max(1, round((100 - st.percentage) * DEFAULT_CHARGE_MIN_PER_PCT))
+        eta_txt = format_eta(eta_min, "en")
+        chg = f" (Charging, {eta_txt} left)" if eta_min > 0 else " (Fully charged)"
     print(f"{st.percentage}%{chg} [{st.mode}]")
     return 0
 
